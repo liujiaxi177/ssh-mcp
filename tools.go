@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -29,68 +30,94 @@ const (
 )
 
 type connectArgs struct {
-	Host   string `json:"host" jsonschema:"SSH host alias from allowed hosts list (matches ~/.ssh/config Host entries)"`
-	Width  int    `json:"width,omitempty" jsonschema:"Optional initial terminal width in columns. Defaults to 200 if omitted or non-positive. Clamped to [20, 500]."`
-	Height int    `json:"height,omitempty" jsonschema:"Optional initial terminal height in rows. Defaults to 50 if omitted or non-positive. Clamped to [5, 200]."`
+	Host   string `json:"host" jsonschema:"Host alias from the allowlist (--allowed-hosts or config.json \"hosts\"); connection details come from ~/.ssh/config. See ssh_list_hosts."`
+	Width  int    `json:"width,omitempty" jsonschema:"Initial terminal width in columns, 20..500. Omit for 200."`
+	Height int    `json:"height,omitempty" jsonschema:"Initial terminal height in rows, 5..200. Omit for 50."`
 }
 
 type sessionArgs struct {
-	SessionID string `json:"session_id" jsonschema:"SSH session ID"`
+	SessionID string `json:"session_id" jsonschema:"Session ID returned by ssh_connect. The session must still be active."`
 }
 
 type commandArgs struct {
-	SessionID string `json:"session_id" jsonschema:"SSH session ID"`
-	Command   string `json:"command" jsonschema:"Command to send. A literal newline is appended so the remote shell executes it. Note that this call is NON-BLOCKING: it returns the screen after only a short settle delay (a few seconds), regardless of whether the command has finished. Long-running commands (e.g. 'sleep 60', 'make build', training jobs) keep running on the remote host after the call returns; do NOT chain a local-style 'sleep N;' before the command expecting it to block here. Instead wait externally (your own sleep/timer outside this MCP) and then call ssh_get_screen to read fresh output."`
+	SessionID string `json:"session_id" jsonschema:"Session ID returned by ssh_connect. The session must still be active."`
+	Command   string `json:"command" jsonschema:"Command to send; a newline is appended so the shell runs it. Non-blocking: the screen is returned after ~3.5s whether or not the command finished."`
 }
 
 type execArgs struct {
-	SessionID string `json:"session_id" jsonschema:"SSH session ID"`
-	Command   string `json:"command" jsonschema:"A single shell command line to run and wait for. Must NOT contain newlines (use ssh_send_command for multi-line/heredoc input). Runs in the same persistent shell as ssh_send_command, so cwd and environment from earlier commands carry over."`
-	TimeoutMs int    `json:"timeout_ms,omitempty" jsonschema:"How long to wait for completion before returning with the command still running. Defaults to 60000ms. Maximum 600000ms (10m)."`
+	SessionID string `json:"session_id" jsonschema:"Session ID returned by ssh_connect. The session must still be active."`
+	Command   string `json:"command" jsonschema:"Single-line shell command: no newline or carriage return (use ssh_send_command for multi-line or heredoc input). Runs in the session's persistent shell, so cwd and environment carry over."`
+	TimeoutMs int    `json:"timeout_ms,omitempty" jsonschema:"How long to wait before returning with the command still running. Omit for 60000; must be 1..600000."`
 }
 
 type sendKeysArgs struct {
-	SessionID string `json:"session_id" jsonschema:"SSH session ID"`
-	Keys      string `json:"keys" jsonschema:"Raw bytes to write to the shell with NO trailing newline. Use for control characters and TUI navigation: Ctrl-C is \"\\u0003\", Ctrl-D \"\\u0004\", Escape \"\\u001b\", Enter \"\\r\". To run a command line, use ssh_exec or ssh_send_command instead."`
+	SessionID string `json:"session_id" jsonschema:"Session ID returned by ssh_connect. The session must still be active."`
+	Keys      string `json:"keys" jsonschema:"Raw bytes written to stdin with NO trailing newline. Control characters as JSON escapes: Ctrl-C \"\\u0003\", Ctrl-D \"\\u0004\", Escape \"\\u001b\", Enter \"\\r\". Use ssh_exec or ssh_send_command to run a command line."`
 }
 
 type resizeArgs struct {
-	SessionID string `json:"session_id" jsonschema:"SSH session ID"`
-	Width     int    `json:"width" jsonschema:"New terminal width in columns. Clamped to [20, 500]."`
-	Height    int    `json:"height" jsonschema:"New terminal height in rows. Clamped to [5, 200]."`
+	SessionID string `json:"session_id" jsonschema:"Session ID returned by ssh_connect. The session must still be active."`
+	Width     int    `json:"width,omitempty" jsonschema:"New terminal width in columns, 20..500. Omit for 200."`
+	Height    int    `json:"height,omitempty" jsonschema:"New terminal height in rows, 5..200. Omit for 50."`
 }
 
 type readFileArgs struct {
-	SessionID  string `json:"session_id" jsonschema:"SSH session ID"`
-	RemotePath string `json:"remote_path" jsonschema:"Absolute path of the remote file to read"`
-	Offset     int64  `json:"offset,omitempty" jsonschema:"Byte offset to start reading from. Defaults to 0. Use with length to page through large files."`
-	Length     int64  `json:"length,omitempty" jsonschema:"Maximum bytes to return. Defaults to and is capped at 262144 (256KiB). If the file has more data beyond what is returned, the response notes it was truncated."`
+	SessionID  string `json:"session_id" jsonschema:"Session ID returned by ssh_connect. The session must still be active."`
+	RemotePath string `json:"remote_path" jsonschema:"Absolute path of the remote file. A leading \"~\" or \"~/\" expands to the remote home, like ssh_upload/ssh_download."`
+	Offset     int64  `json:"offset,omitempty" jsonschema:"Byte offset to start reading from; omit for 0. A read with offset > 0 does not unlock ssh_edit_file."`
+	Length     int64  `json:"length,omitempty" jsonschema:"Max bytes to return, 1..262144 (256KiB); omit for 262144. More data is reported as truncated."`
 }
 
 type writeFileArgs struct {
-	SessionID  string `json:"session_id" jsonschema:"SSH session ID"`
-	RemotePath string `json:"remote_path" jsonschema:"Absolute path of the remote file to write. Parent directories are created as needed; an existing file is overwritten."`
-	Content    string `json:"content" jsonschema:"Exact content to write to the file"`
+	SessionID  string `json:"session_id" jsonschema:"Session ID returned by ssh_connect. The session must still be active."`
+	RemotePath string `json:"remote_path" jsonschema:"Absolute path of the remote file. A leading \"~\" or \"~/\" expands to the remote home. Parent directories are created; an existing file is overwritten."`
+	Content    string `json:"content" jsonschema:"Exact bytes to write."`
 }
 
 type editFileArgs struct {
-	SessionID  string `json:"session_id" jsonschema:"SSH session ID"`
-	RemotePath string `json:"remote_path" jsonschema:"Absolute path of the remote file to modify"`
-	OldString  string `json:"old_string" jsonschema:"The text to replace. Leave empty to create a new file with new_string as its content (the file must not already exist)."`
-	NewString  string `json:"new_string" jsonschema:"The text to replace it with. Leave empty to delete old_string from the file."`
-	ReplaceAll bool   `json:"replace_all,omitempty" jsonschema:"Replace all occurrences of old_string (default false)."`
+	SessionID  string `json:"session_id" jsonschema:"Session ID returned by ssh_connect. The session must still be active."`
+	RemotePath string `json:"remote_path" jsonschema:"Absolute path of the remote file. A leading \"~\" or \"~/\" expands to the remote home."`
+	OldString  string `json:"old_string" jsonschema:"Exact text to replace (whitespace and line breaks matter; a CRLF file is matched as LF). Must be unique unless replace_all is true. Pass \"\" to create a new file with new_string; the file must not exist."`
+	NewString  string `json:"new_string" jsonschema:"Replacement text. Pass \"\" to delete old_string. (\"\" for both creates an empty file.)"`
+	ReplaceAll bool   `json:"replace_all,omitempty" jsonschema:"Replace every occurrence instead of requiring a unique match (default false)."`
 }
 
 type uploadArgs struct {
-	SessionID  string `json:"session_id" jsonschema:"SSH session ID"`
-	LocalPath  string `json:"local_path" jsonschema:"Local file or directory path to upload. A leading ~/ is expanded to the local home directory."`
-	RemotePath string `json:"remote_path" jsonschema:"Destination path on the remote host. An existing directory or a trailing slash means a single local file is copied into that directory under its own name; otherwise this is the target file name. A leading ~/ is expanded to the remote user's home directory."`
+	SessionID  string `json:"session_id" jsonschema:"Session ID returned by ssh_connect. The session must still be active."`
+	LocalPath  string `json:"local_path" jsonschema:"Local file or directory. A leading ~/ (or ~\\) expands to the local home directory."`
+	RemotePath string `json:"remote_path" jsonschema:"Destination on the remote host; a leading ~/ expands to the remote home. Single file: an existing directory or trailing \"/\" means copy into it under its own name, otherwise this is the target file name. Directory: its contents are copied here, with no extra level."`
 }
 
 type downloadArgs struct {
-	SessionID  string `json:"session_id" jsonschema:"SSH session ID"`
-	RemotePath string `json:"remote_path" jsonschema:"Remote file or directory path to download. A leading ~/ is expanded to the remote user's home directory."`
-	LocalPath  string `json:"local_path" jsonschema:"Destination path on the local host. An existing directory or a trailing separator means a single remote file is copied into that directory under its own name; otherwise this is the target file name. A leading ~/ is expanded to the local home directory."`
+	SessionID  string `json:"session_id" jsonschema:"Session ID returned by ssh_connect. The session must still be active."`
+	RemotePath string `json:"remote_path" jsonschema:"Remote file or directory; a leading ~/ expands to the remote home."`
+	LocalPath  string `json:"local_path" jsonschema:"Destination on the local host; a leading ~/ (or ~\\) expands to the local home. Single file: an existing directory or trailing separator means copy into it under its own name, otherwise this is the target file name. Directory: its contents are copied here, with no extra level."`
+}
+
+// ptr returns a pointer to v, for the optional JSON Schema bounds and the
+// annotation hints the SDK models as pointers.
+func ptr[T any](v T) *T { return &v }
+
+// bound is an inclusive numeric range for one input property; a nil side is
+// left open.
+type bound struct{ min, max *float64 }
+
+// inputSchema infers T's schema from its json/jsonschema tags and applies the
+// given bounds, so out-of-range values are rejected by schema validation
+// instead of being silently clamped by the handler.
+func inputSchema[T any](bounds map[string]bound) *jsonschema.Schema {
+	schema, err := jsonschema.For[T](nil)
+	if err != nil {
+		panic(fmt.Sprintf("ssh-mcp: input schema: %v", err))
+	}
+	for name, b := range bounds {
+		prop, ok := schema.Properties[name]
+		if !ok {
+			panic(fmt.Sprintf("ssh-mcp: input schema: unknown property %q", name))
+		}
+		prop.Minimum, prop.Maximum = b.min, b.max
+	}
+	return schema
 }
 
 // textResult builds a successful CallToolResult containing only the given
@@ -113,13 +140,22 @@ func errorResult(format string, args ...any) *mcp.CallToolResult {
 // registerTools wires every MCP tool exposed by the server onto the manager.
 func registerTools(server *mcp.Server, mgr *SSHManager) {
 	mcp.AddTool(server, &mcp.Tool{
-		Name: toolConnect,
-		Description: "Connect to an allowed SSH host by alias (resolved via ~/.ssh/config). " +
-			"Optional width/height set the initial terminal size; defaults are 200x50. " +
-			"The returned session ID is used by ssh_send_command, ssh_get_screen, " +
-			"ssh_resize, ssh_upload, ssh_download, and ssh_close_session. " +
-			"Note: subsequent ssh_send_command calls are non-blocking -- they do not " +
-			"wait for the remote command to finish. See ssh_send_command for details.",
+		Name:  toolConnect,
+		Title: "Connect SSH host",
+		Description: "Connect to an allowlisted SSH host by alias and open an interactive shell. " +
+			"Connection details come from ~/.ssh/config; aliases outside the allowlist " +
+			"(--allowed-hosts or config.json \"hosts\") are rejected -- call ssh_list_hosts for valid ones. " +
+			"width/height set the initial terminal size (default 200x50). " +
+			"Returns the session ID that every tool except ssh_list_hosts and ssh_list_sessions requires. " +
+			"Prefer ssh_exec for commands that should finish; ssh_send_command is non-blocking.",
+		Annotations: &mcp.ToolAnnotations{
+			DestructiveHint: ptr(false),
+			OpenWorldHint:   ptr(true),
+		},
+		InputSchema: inputSchema[connectArgs](map[string]bound{
+			"width":  {min: ptr(float64(minTermWidth)), max: ptr(float64(maxTermWidth))},
+			"height": {min: ptr(float64(minTermHeight)), max: ptr(float64(maxTermHeight))},
+		}),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args connectArgs) (*mcp.CallToolResult, any, error) {
 		sessionID, err := mgr.ConnectWithSize(args.Host, args.Width, args.Height)
 		if err != nil {
@@ -129,22 +165,23 @@ func registerTools(server *mcp.Server, mgr *SSHManager) {
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: toolExec,
-		Description: "Run a single shell command and BLOCK until it finishes or the timeout elapses. " +
-			"This is the tool you want for almost everything: builds, git, package installs, queries, " +
-			"scripts, `cat`-ing a file, checking status -- anything that is supposed to finish. " +
-			"It runs in the SAME persistent shell as ssh_send_command, so working directory and " +
-			"environment set by earlier commands carry over. " +
-			"On success it returns the command's clean output (ANSI stripped, prompt and echo removed) " +
-			"and its exit code. " +
-			"If the command does not finish within timeout_ms (default 60s), the call returns with " +
-			"`completed=false` and a snapshot of the screen so you can see what it is stuck on (a " +
-			"prompt? a long build? an interactive pager?). The command is NOT killed -- it keeps " +
-			"running in the shell. You can then: call ssh_exec again (e.g. `true`) or ssh_get_screen " +
-			"to poll, send Ctrl-C with ssh_send_keys to interrupt it, or just wait. " +
-			"Do NOT use ssh_exec to launch interactive full-screen programs (vim, less, htop, top, " +
-			"mysql REPL) -- they never 'finish' so they will always time out; use ssh_send_command + " +
-			"ssh_send_keys for those. Command must be a single line (no newlines/heredocs).",
+		Name:  toolExec,
+		Title: "Run command (blocking)",
+		Description: "Run one shell command in the session's persistent shell (cwd and environment carry over) " +
+			"and BLOCK until it finishes or timeout_ms elapses. " +
+			"Returns clean output (ANSI stripped, prompt and echo removed) plus its exit code. " +
+			"On timeout the command is NOT killed: you get a notice and a screen snapshot -- poll with " +
+			"ssh_get_screen, call ssh_exec again, or interrupt with ssh_send_keys (Ctrl-C = \"\\u0003\"). " +
+			"Do not use it for interactive full-screen programs (vim, less, htop, mysql REPL) -- they never " +
+			"finish; use ssh_send_command + ssh_send_keys. " +
+			"Only one ssh_exec may run per session at a time.",
+		Annotations: &mcp.ToolAnnotations{
+			DestructiveHint: ptr(true),
+			OpenWorldHint:   ptr(true),
+		},
+		InputSchema: inputSchema[execArgs](map[string]bound{
+			"timeout_ms": {min: ptr(1.0), max: ptr(float64(maxExecTimeout / time.Millisecond))},
+		}),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args execArgs) (*mcp.CallToolResult, any, error) {
 		timeout := time.Duration(args.TimeoutMs) * time.Millisecond
 		res, err := mgr.Exec(args.SessionID, args.Command, timeout)
@@ -164,27 +201,20 @@ func registerTools(server *mcp.Server, mgr *SSHManager) {
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: toolSendCommand,
-		Description: "Send a command to an SSH session and return the rendered screen. " +
-			"Prefer ssh_exec for commands that should finish -- it blocks, returns clean output, " +
-			"and gives you an exit code. Use ssh_send_command only for INTERACTIVE programs (vim, " +
-			"less, htop, mysql REPL, tmux) or fire-and-forget launches you do not want to wait for. " +
-			"IMPORTANT: this call is NON-BLOCKING with respect to the remote command. " +
-			"It writes the command + newline to the shell's stdin, waits a short settle " +
-			"period (~3.5s) for the terminal to redraw, then returns the screen as-is " +
-			"-- whether or not the command has finished. " +
-			"Implications you must respect: " +
-			"(1) Long-running commands (sleep, make, training jobs, package installs) " +
-			"continue running on the remote host after this call returns. " +
-			"(2) To 'wait' for a command, sleep on YOUR side (your own bash/timer tool, " +
-			"NOT by prefixing 'sleep N;' to the SSH command) and then call ssh_get_screen. " +
-			"(3) Sending another command before the previous one finishes queues input in " +
-			"the remote shell's stdin and will produce interleaved/garbled output -- " +
-			"wait for completion (poll ssh_get_screen for the prompt) first. " +
-			"(4) For commands whose output you don't want streaming through the screen, " +
-			"redirect to a file (`cmd > /tmp/out 2>&1 &`) and read it back with ssh_read_file. " +
-			"This non-blocking behavior is intentional: it lets TUIs (vim, htop, tmux, " +
-			"less) stay interactive across calls.",
+		Name:  toolSendCommand,
+		Title: "Send command (non-blocking)",
+		Description: "Send a command (a newline is appended) and return the rendered screen after a ~3.5s settle delay. " +
+			"NON-BLOCKING: the command may still be running when this returns. " +
+			"Use it for interactive programs (vim, less, htop, mysql REPL, tmux) or fire-and-forget launches; " +
+			"prefer ssh_exec for anything that should finish. " +
+			"To wait, sleep on your own side and poll ssh_get_screen -- do not prefix \"sleep N;\" to the command. " +
+			"Sending another command before the previous one finishes queues it in the shell's stdin and garbles output. " +
+			"To keep output off the screen, redirect to a file and read it back with ssh_read_file. " +
+			"Fails while an ssh_exec is in flight.",
+		Annotations: &mcp.ToolAnnotations{
+			DestructiveHint: ptr(true),
+			OpenWorldHint:   ptr(true),
+		},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args commandArgs) (*mcp.CallToolResult, any, error) {
 		screen, err := mgr.SendCommand(args.SessionID, args.Command)
 		if err != nil {
@@ -194,13 +224,16 @@ func registerTools(server *mcp.Server, mgr *SSHManager) {
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: toolSendKeys,
-		Description: "Send raw bytes to the shell's stdin with NO trailing newline. " +
-			"Use this for control characters and TUI navigation that ssh_send_command (which always " +
-			"appends a newline) cannot express: interrupt a running command with Ctrl-C (\"\\u0003\"), " +
-			"send EOF with Ctrl-D (\"\\u0004\"), press Escape (\"\\u001b\"), arrow keys, or a bare " +
-			"Enter (\"\\r\"). To execute a command line, use ssh_exec or ssh_send_command instead. " +
-			"After sending keys, read the result with ssh_get_screen.",
+		Name:  toolSendKeys,
+		Title: "Send raw keys",
+		Description: "Write raw bytes to the shell's stdin with NO trailing newline, for control characters and " +
+			"TUI navigation: Ctrl-C (\"\\u0003\"), Ctrl-D (\"\\u0004\"), Escape (\"\\u001b\"), arrow keys, Enter (\"\\r\"). " +
+			"To run a command line use ssh_exec or ssh_send_command. " +
+			"Returns immediately; read the result with ssh_get_screen.",
+		Annotations: &mcp.ToolAnnotations{
+			DestructiveHint: ptr(true),
+			OpenWorldHint:   ptr(true),
+		},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args sendKeysArgs) (*mcp.CallToolResult, any, error) {
 		if err := mgr.SendKeys(args.SessionID, args.Keys); err != nil {
 			return errorResult("Failed to send keys: %v", err), nil, nil
@@ -209,15 +242,16 @@ func registerTools(server *mcp.Server, mgr *SSHManager) {
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: toolGetScreen,
-		Description: "Get the current rendered screen content of an SSH session. " +
-			"Use this to poll for output produced by a previously sent command, since " +
-			"ssh_send_command returns immediately after a short settle delay and does " +
-			"not wait for long-running commands to finish. Typical pattern: call " +
-			"ssh_send_command, sleep on YOUR side for the expected duration, then call " +
-			"ssh_get_screen (repeat if needed until you see the shell prompt or the " +
-			"expected output). This call also waits a short settle delay (~2.5s) before " +
-			"rendering, so consecutive polls are naturally spaced.",
+		Name:  toolGetScreen,
+		Title: "Get terminal screen",
+		Description: "Return the session's rendered screen after a ~2.5s settle delay. " +
+			"Use it to poll output from ssh_send_command or from an ssh_exec that timed out; " +
+			"repeat until you see the shell prompt or the expected output.",
+		Annotations: &mcp.ToolAnnotations{
+			ReadOnlyHint:    true,
+			DestructiveHint: ptr(false),
+			OpenWorldHint:   ptr(false),
+		},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args sessionArgs) (*mcp.CallToolResult, any, error) {
 		screen, err := mgr.GetScreen(args.SessionID)
 		if err != nil {
@@ -227,12 +261,16 @@ func registerTools(server *mcp.Server, mgr *SSHManager) {
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: toolClearScreen,
-		Description: "Clear the LOCAL terminal emulator's screen and scrollback for a session. " +
-			"This resets what ssh_get_screen / ssh_send_command will show, giving you a clean slate " +
-			"when accumulated scrollback makes output hard to read. It does NOT send anything to the " +
-			"remote shell (no `clear` command, no escape sequences to the host) and does not affect " +
-			"the running shell's state -- only the local rendering buffer is reset.",
+		Name:  toolClearScreen,
+		Title: "Clear local screen",
+		Description: "Clear the LOCAL emulator's screen and scrollback for a session. " +
+			"Nothing is sent to the remote host and the running shell's state is untouched; " +
+			"only what ssh_get_screen and ssh_send_command render is reset.",
+		Annotations: &mcp.ToolAnnotations{
+			DestructiveHint: ptr(false),
+			IdempotentHint:  true,
+			OpenWorldHint:   ptr(false),
+		},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args sessionArgs) (*mcp.CallToolResult, any, error) {
 		if err := mgr.ClearScreen(args.SessionID); err != nil {
 			return errorResult("Failed to clear screen: %v", err), nil, nil
@@ -241,8 +279,19 @@ func registerTools(server *mcp.Server, mgr *SSHManager) {
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        toolResize,
-		Description: "Resize the terminal for an existing SSH session. Sends SIGWINCH to the remote shell so full-screen apps redraw at the new size. Width is clamped to [20, 500] columns and height to [5, 200] rows.",
+		Name:  toolResize,
+		Title: "Resize terminal",
+		Description: "Resize a session's terminal and send SIGWINCH so full-screen apps redraw. " +
+			"width 20..500 (omit for 200), height 5..200 (omit for 50). Returns the applied size.",
+		Annotations: &mcp.ToolAnnotations{
+			DestructiveHint: ptr(false),
+			IdempotentHint:  true,
+			OpenWorldHint:   ptr(true),
+		},
+		InputSchema: inputSchema[resizeArgs](map[string]bound{
+			"width":  {min: ptr(float64(minTermWidth)), max: ptr(float64(maxTermWidth))},
+			"height": {min: ptr(float64(minTermHeight)), max: ptr(float64(maxTermHeight))},
+		}),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args resizeArgs) (*mcp.CallToolResult, any, error) {
 		w, h, err := mgr.Resize(args.SessionID, args.Width, args.Height)
 		if err != nil {
@@ -252,11 +301,17 @@ func registerTools(server *mcp.Server, mgr *SSHManager) {
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: toolListSessions,
-		Description: "List every SSH session this server knows about, along with its current state. " +
-			"Each entry is rendered as `[active|inactive] <session_id> (<width>x<height>)`. " +
-			"Only sessions reported as `active` accept ssh_send_command / ssh_get_screen / ssh_resize calls; " +
-			"`inactive` entries are dead remotes pending automatic reap and will return ErrSessionInactive if you try to use them.",
+		Name:  toolListSessions,
+		Title: "List sessions",
+		Description: "List known sessions as `[active|inactive] <session_id> (<width>x<height>)`. " +
+			"Every tool except ssh_list_sessions and ssh_list_hosts needs an active session; " +
+			"inactive ones are dead remotes awaiting automatic cleanup and return an error. " +
+			"ssh_close_session also accepts inactive sessions.",
+		Annotations: &mcp.ToolAnnotations{
+			ReadOnlyHint:    true,
+			DestructiveHint: ptr(false),
+			OpenWorldHint:   ptr(false),
+		},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args struct{}) (*mcp.CallToolResult, any, error) {
 		sessions := mgr.ListSessions()
 		if len(sessions) == 0 {
@@ -274,8 +329,16 @@ func registerTools(server *mcp.Server, mgr *SSHManager) {
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        toolListHosts,
-		Description: "List all allowed SSH hosts with resolved connection details",
+		Name:  toolListHosts,
+		Title: "List allowed hosts",
+		Description: "List the allowlisted host aliases as `alias: user@hostname:port`, resolved from ~/.ssh/config. " +
+			"Only these aliases are accepted by ssh_connect; with no allowlist configured the list is empty " +
+			"and every connect is rejected.",
+		Annotations: &mcp.ToolAnnotations{
+			ReadOnlyHint:    true,
+			DestructiveHint: ptr(false),
+			OpenWorldHint:   ptr(false),
+		},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args struct{}) (*mcp.CallToolResult, any, error) {
 		hosts := mgr.ListHosts()
 		if len(hosts) == 0 {
@@ -285,12 +348,21 @@ func registerTools(server *mcp.Server, mgr *SSHManager) {
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: toolReadFile,
-		Description: "Read a remote file directly over SFTP and return its content as text. " +
-			"Prefer this over `cat`-ing through the shell: it returns the exact file bytes with no " +
-			"prompt, ANSI, or terminal-wrapping noise, and does not disturb the interactive session. " +
-			"Returns up to 256KiB; use offset/length to page through larger files. The response notes " +
-			"when output was truncated.",
+		Name:  toolReadFile,
+		Title: "Read remote file",
+		Description: "Read a remote file over SFTP and return its exact bytes -- no prompt, ANSI, or wrapping noise, " +
+			"and the interactive session is untouched. " +
+			"Up to 256KiB per call; page larger files with offset/length (the reply says when it was truncated). " +
+			"Only a full read from offset 0 unlocks ssh_edit_file. A leading \"~\" or \"~/\" expands to the remote home.",
+		Annotations: &mcp.ToolAnnotations{
+			ReadOnlyHint:    true,
+			DestructiveHint: ptr(false),
+			OpenWorldHint:   ptr(true),
+		},
+		InputSchema: inputSchema[readFileArgs](map[string]bound{
+			"offset": {min: ptr(0.0)},
+			"length": {min: ptr(1.0), max: ptr(float64(maxRemoteReadBytes))},
+		}),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args readFileArgs) (*mcp.CallToolResult, any, error) {
 		content, truncated, err := mgr.ReadFile(args.SessionID, args.RemotePath, args.Offset, args.Length)
 		if err != nil {
@@ -303,11 +375,16 @@ func registerTools(server *mcp.Server, mgr *SSHManager) {
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: toolWriteFile,
-		Description: "Write content to a remote file directly over SFTP, creating parent directories " +
-			"as needed and overwriting any existing file. Prefer this over here-docs / `echo >` through " +
-			"the shell: it writes exact bytes with no quoting or escaping pitfalls and does not disturb " +
-			"the interactive session.",
+		Name:  toolWriteFile,
+		Title: "Write remote file",
+		Description: "Write exact bytes to a remote file over SFTP, creating parent directories and overwriting any " +
+			"existing file; the interactive session is untouched. Prefer it over here-docs or `echo >` through the shell. " +
+			"A leading \"~\" or \"~/\" expands to the remote home. A write does not count as a read: ssh_edit_file still requires ssh_read_file first.",
+		Annotations: &mcp.ToolAnnotations{
+			DestructiveHint: ptr(true),
+			IdempotentHint:  true,
+			OpenWorldHint:   ptr(true),
+		},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args writeFileArgs) (*mcp.CallToolResult, any, error) {
 		result, err := mgr.WriteFile(args.SessionID, args.RemotePath, args.Content)
 		if err != nil {
@@ -317,18 +394,19 @@ func registerTools(server *mcp.Server, mgr *SSHManager) {
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: toolEditFile,
-		Description: "Edit a remote file by exact find-and-replace over SFTP, with the same semantics " +
-			"as a local editor: replace `old_string` with `new_string`. " +
-			"Leave `old_string` empty to CREATE a new file (it must not already exist); leave " +
-			"`new_string` empty to DELETE `old_string`. " +
-			"`old_string` must match EXACTLY including whitespace, indentation, and line breaks, and " +
-			"must be UNIQUE in the file unless `replace_all` is true -- otherwise the edit is rejected " +
-			"so you can add more surrounding context. " +
-			"You MUST read the file with ssh_read_file first (a full read); editing is refused " +
-			"otherwise, and also if the file changed on the remote since you last read it. " +
-			"Line endings are preserved. For whole-file rewrites use ssh_write_file; for renames/moves " +
-			"use ssh_exec with mv.",
+		Name:  toolEditFile,
+		Title: "Edit remote file",
+		Description: "Edit a remote file over SFTP by exact find-and-replace: old_string becomes new_string. " +
+			"An empty old_string creates the file (it must not exist); an empty new_string deletes old_string. " +
+			"The match must be exact -- whitespace, indentation, line breaks -- and unique unless replace_all is true, " +
+			"otherwise the edit is rejected so you can add more context. " +
+			"You must read the file with ssh_read_file first (a full read from offset 0); the edit is also refused " +
+			"if the file changed on the remote since then, or if it would leave the content unchanged. " +
+			"Line endings are preserved. For whole-file rewrites use ssh_write_file; for renames/moves use ssh_exec with mv.",
+		Annotations: &mcp.ToolAnnotations{
+			DestructiveHint: ptr(true),
+			OpenWorldHint:   ptr(true),
+		},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args editFileArgs) (*mcp.CallToolResult, any, error) {
 		result, err := mgr.EditFile(args.SessionID, args.RemotePath, args.OldString, args.NewString, args.ReplaceAll)
 		if err != nil {
@@ -340,12 +418,19 @@ func registerTools(server *mcp.Server, mgr *SSHManager) {
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: toolUpload,
-		Description: "Upload a local file or directory to a remote host via SFTP (recursive for directories). " +
-			"If local_path is a single file and remote_path is an existing directory or ends with '/', the " +
-			"file is copied into that directory under its own name; otherwise remote_path is the target " +
-			"file name. A leading '~/' in either path is expanded (remotely to the login user's home). " +
-			"Parent directories are created as needed and existing files are overwritten.",
+		Name:  toolUpload,
+		Title: "Upload to remote",
+		Description: "Upload a local file or directory to the remote host over SFTP (recursive; symlinks are followed). " +
+			"A single file is copied into remote_path when that is an existing directory or ends with \"/\", keeping its " +
+			"own name; otherwise remote_path is the target file name. " +
+			"A local directory's CONTENTS are copied into remote_path -- no extra directory level. " +
+			"Parent directories are created, existing files are overwritten, and file modes are preserved. " +
+			"A leading \"~/\" in either path is expanded (remote to the login user's home).",
+		Annotations: &mcp.ToolAnnotations{
+			DestructiveHint: ptr(true),
+			IdempotentHint:  true,
+			OpenWorldHint:   ptr(true),
+		},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args uploadArgs) (*mcp.CallToolResult, any, error) {
 		result, err := mgr.Upload(args.SessionID, args.LocalPath, args.RemotePath)
 		if err != nil {
@@ -355,12 +440,19 @@ func registerTools(server *mcp.Server, mgr *SSHManager) {
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: toolDownload,
-		Description: "Download a remote file or directory from a remote host via SFTP (recursive for directories). " +
-			"If remote_path is a single file and local_path is an existing directory or ends with a path " +
-			"separator, the file is copied into that directory under its own name; otherwise local_path is " +
-			"the target file name. A leading '~/' in either path is expanded to the respective home directory. " +
-			"Parent directories are created as needed and existing files are overwritten.",
+		Name:  toolDownload,
+		Title: "Download from remote",
+		Description: "Download a remote file or directory from the remote host over SFTP (recursive; symlinks are followed). " +
+			"A single file is copied into local_path when that is an existing directory or ends with a path separator, " +
+			"keeping its own name; otherwise local_path is the target file name. " +
+			"A remote directory's CONTENTS are copied into local_path -- no extra directory level. " +
+			"Parent directories are created, existing files are overwritten, and file modes are preserved. " +
+			"A leading \"~/\" in either path is expanded to the respective home directory.",
+		Annotations: &mcp.ToolAnnotations{
+			DestructiveHint: ptr(true),
+			IdempotentHint:  true,
+			OpenWorldHint:   ptr(true),
+		},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args downloadArgs) (*mcp.CallToolResult, any, error) {
 		result, err := mgr.Download(args.SessionID, args.RemotePath, args.LocalPath)
 		if err != nil {
@@ -370,8 +462,14 @@ func registerTools(server *mcp.Server, mgr *SSHManager) {
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        toolCloseSession,
-		Description: "Close an SSH session",
+		Name:  toolCloseSession,
+		Title: "Close session",
+		Description: "Close a session and release its connection. Inactive sessions can be closed too; " +
+			"an unknown session ID is an error, so closing twice fails.",
+		Annotations: &mcp.ToolAnnotations{
+			DestructiveHint: ptr(true),
+			OpenWorldHint:   ptr(true),
+		},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args sessionArgs) (*mcp.CallToolResult, any, error) {
 		if err := mgr.CloseSession(args.SessionID); err != nil {
 			return errorResult("Failed to close session: %v", err), nil, nil

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/charmbracelet/x/vt"
+	"charm.land/cvt"
 )
 
 func TestNewSSHManager(t *testing.T) {
@@ -100,7 +100,7 @@ func TestIsAllowed(t *testing.T) {
 }
 
 func TestRenderScreenEmpty(t *testing.T) {
-	emulator := vt.NewSafeEmulator(defaultTermWidth, defaultTermHeight)
+	emulator := cvt.NewSafeEmulator(defaultTermWidth, defaultTermHeight)
 	screen := renderScreen(emulator)
 
 	lines := strings.Split(screen, "\n")
@@ -110,7 +110,7 @@ func TestRenderScreenEmpty(t *testing.T) {
 }
 
 func TestRenderScreenWithContent(t *testing.T) {
-	emulator := vt.NewSafeEmulator(defaultTermWidth, defaultTermHeight)
+	emulator := cvt.NewSafeEmulator(defaultTermWidth, defaultTermHeight)
 
 	if _, err := emulator.Write([]byte("Hello, World!")); err != nil {
 		t.Fatalf("failed to write to emulator: %v", err)
@@ -123,7 +123,7 @@ func TestRenderScreenWithContent(t *testing.T) {
 }
 
 func TestRenderScreenMultipleLines(t *testing.T) {
-	emulator := vt.NewSafeEmulator(defaultTermWidth, defaultTermHeight)
+	emulator := cvt.NewSafeEmulator(defaultTermWidth, defaultTermHeight)
 
 	if _, err := emulator.Write([]byte("Line 1\r\nLine 2\r\nLine 3")); err != nil {
 		t.Fatalf("failed to write to emulator: %v", err)
@@ -145,13 +145,13 @@ func TestRenderScreenMultipleLines(t *testing.T) {
 }
 
 func TestRenderLineEmpty(t *testing.T) {
-	emulator := vt.NewSafeEmulator(defaultTermWidth, defaultTermHeight)
+	emulator := cvt.NewSafeEmulator(defaultTermWidth, defaultTermHeight)
 	line := renderLine(emulator, 0)
 	_ = line
 }
 
 func TestRenderLineWithContent(t *testing.T) {
-	emulator := vt.NewSafeEmulator(defaultTermWidth, defaultTermHeight)
+	emulator := cvt.NewSafeEmulator(defaultTermWidth, defaultTermHeight)
 
 	if _, err := emulator.Write([]byte("test content")); err != nil {
 		t.Fatalf("failed to write to emulator: %v", err)
@@ -226,7 +226,7 @@ func TestRenderScreenDimensions(t *testing.T) {
 		{80, 24},
 		{1, 1},
 	} {
-		emulator := vt.NewSafeEmulator(tc.width, tc.height)
+		emulator := cvt.NewSafeEmulator(tc.width, tc.height)
 		screen := renderScreen(emulator)
 		lines := strings.Split(screen, "\n")
 		if len(lines) != tc.height {
@@ -237,7 +237,7 @@ func TestRenderScreenDimensions(t *testing.T) {
 }
 
 func TestRenderScreenANSIContent(t *testing.T) {
-	emulator := vt.NewSafeEmulator(defaultTermWidth, defaultTermHeight)
+	emulator := cvt.NewSafeEmulator(defaultTermWidth, defaultTermHeight)
 
 	if _, err := emulator.Write([]byte("\x1b[31mred text\x1b[0m")); err != nil {
 		t.Fatalf("failed to write ANSI content: %v", err)
@@ -250,7 +250,7 @@ func TestRenderScreenANSIContent(t *testing.T) {
 }
 
 func TestRenderScreenSpecialCharacters(t *testing.T) {
-	emulator := vt.NewSafeEmulator(defaultTermWidth, defaultTermHeight)
+	emulator := cvt.NewSafeEmulator(defaultTermWidth, defaultTermHeight)
 
 	if _, err := emulator.Write([]byte("$PATH=/usr/bin:/usr/local/bin")); err != nil {
 		t.Fatalf("failed to write special chars: %v", err)

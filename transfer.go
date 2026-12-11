@@ -429,11 +429,12 @@ func downloadTree(client *sftp.Client, remoteDir, localDir string, visited map[s
 }
 
 // ReadFile reads a remote file over SFTP and returns its content as a string,
-// without going through the interactive shell or the emulator. offset is the
-// starting byte; length caps how many bytes are returned (0 means "up to
-// maxRemoteReadBytes"). The result is truncated to maxRemoteReadBytes
-// regardless, and the truncated flag reports whether more data remains beyond
-// what was returned.
+// without going through the interactive shell or the emulator. A leading "~"
+// or "~/" in remotePath is expanded first, so the read is recorded under the
+// absolute path that EditFile looks up. offset is the starting byte; length
+// caps how many bytes are returned (0 means "up to maxRemoteReadBytes"). The
+// result is truncated to maxRemoteReadBytes regardless, and the truncated flag
+// reports whether more data remains beyond what was returned.
 func (m *SSHManager) ReadFile(sessionID, remotePath string, offset, length int64) (content string, truncated bool, err error) {
 	session, err := m.requireActive(sessionID)
 	if err != nil {
@@ -445,6 +446,11 @@ func (m *SSHManager) ReadFile(sessionID, remotePath string, offset, length int64
 		return "", false, fmt.Errorf("failed to start sftp: %w", err)
 	}
 	defer client.Close()
+
+	remotePath, err = expandRemotePath(client, remotePath)
+	if err != nil {
+		return "", false, err
+	}
 
 	f, err := client.Open(remotePath)
 	if err != nil {
@@ -482,8 +488,10 @@ func (m *SSHManager) ReadFile(sessionID, remotePath string, offset, length int64
 }
 
 // WriteFile writes content to a remote file over SFTP, creating parent
-// directories as needed and truncating any existing file. It does not touch
-// the interactive shell or emulator.
+// directories as needed and truncating any existing file. A leading "~" or
+// "~/" in remotePath is expanded first, so "~/a.txt" lands in the remote home
+// instead of a literal "~" directory. It does not touch the interactive shell
+// or emulator.
 func (m *SSHManager) WriteFile(sessionID, remotePath, content string) (string, error) {
 	session, err := m.requireActive(sessionID)
 	if err != nil {
@@ -495,6 +503,11 @@ func (m *SSHManager) WriteFile(sessionID, remotePath, content string) (string, e
 		return "", fmt.Errorf("failed to start sftp: %w", err)
 	}
 	defer client.Close()
+
+	remotePath, err = expandRemotePath(client, remotePath)
+	if err != nil {
+		return "", err
+	}
 
 	if dir := filepath.ToSlash(filepath.Dir(remotePath)); dir != "." && dir != "" {
 		if err := client.MkdirAll(dir); err != nil {

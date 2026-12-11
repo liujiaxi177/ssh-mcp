@@ -4,8 +4,8 @@ import (
 	"regexp"
 	"strings"
 
+	"charm.land/cvt"
 	uv "github.com/charmbracelet/ultraviolet"
-	"github.com/charmbracelet/x/vt"
 )
 
 // ansiSequence matches the CSI/OSC/escape sequences a shell and its programs
@@ -31,7 +31,7 @@ func stripANSI(s string) string {
 
 // renderScreen returns the full visible screen of the emulator as a string,
 // preserving ANSI styling and using a newline between rows.
-func renderScreen(emulator *vt.SafeEmulator) string {
+func renderScreen(emulator *cvt.SafeEmulator) string {
 	rows := make([]string, emulator.Height())
 	for y := range emulator.Height() {
 		rows[y] = renderLine(emulator, y)
@@ -43,7 +43,7 @@ func renderScreen(emulator *vt.SafeEmulator) string {
 // renderLine renders a single row of the emulator, emitting style sequences
 // only when the style changes between cells. The rendered line ends with an
 // ANSI reset to avoid bleeding styles into the next row.
-func renderLine(emulator *vt.SafeEmulator, y int) string {
+func renderLine(emulator *cvt.SafeEmulator, y int) string {
 	var builder strings.Builder
 	var lastStyle uv.Style
 

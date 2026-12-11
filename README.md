@@ -79,9 +79,9 @@ ssh-mcp --allowed-hosts="my-desktop"
 | `ssh_get_screen`    | Get the current terminal screen content                           |
 | `ssh_clear_screen`  | Reset the local emulator screen + scrollback                      |
 | `ssh_resize`        | Resize a session's terminal (sends SIGWINCH to the remote shell)  |
-| `ssh_read_file`     | Read a remote file over SFTP (clean bytes, no shell)              |
-| `ssh_write_file`    | Write a remote file over SFTP (no quoting pitfalls)               |
-| `ssh_edit_file`     | Exact find-and-replace edit of a remote file (read it first)      |
+| `ssh_read_file`     | Read a remote file over SFTP (clean bytes, no shell; `~/` aware) |
+| `ssh_write_file`    | Write a remote file over SFTP (no quoting pitfalls; `~/` aware) |
+| `ssh_edit_file`     | Exact find-and-replace edit of a remote file (read it first; `~/` aware) |
 | `ssh_upload`        | Upload a local file or directory via SFTP (recursive; `~/` aware) |
 | `ssh_download`      | Download a remote file or directory via SFTP (recursive; `~/` aware) |
 | `ssh_list_sessions` | List all sessions with active state and size                      |
@@ -156,7 +156,9 @@ are clamped to `[20, 500]` columns x `[5, 200]` rows.
 - **Tilde expansion** — a leading `~/` is expanded to the remote login user's
   home for remote paths (SFTP passes paths through verbatim, so the server
   resolves it), and to the local user's home for local paths. Windows clients may
-  also write `~\`.
+  also write `~\`. The same expansion applies to the `remote_path` of
+  `ssh_read_file`, `ssh_write_file` and `ssh_edit_file`, so a read and a later
+  edit of `~/x` refer to the same file.
 - **Directories** — copied recursively. Symlinks are followed (like `scp -r`),
   and symlink cycles are detected and skipped instead of recursing forever.
 - **Overwrites and parents** — missing parent directories are created on both

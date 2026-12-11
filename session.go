@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/charmbracelet/x/vt"
+	"charm.land/cvt"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -24,7 +24,7 @@ type SSHSession struct {
 	session  *ssh.Session
 	stdin    io.WriteCloser
 	stdinMu  sync.Mutex
-	emulator *vt.SafeEmulator
+	emulator *cvt.SafeEmulator
 	mu       sync.RWMutex
 	active   bool
 	cancel   context.CancelFunc
@@ -133,7 +133,7 @@ func (m *SSHManager) Connect(alias string) (string, error) {
 // clampTermSize clamps a requested terminal size to the configured min/max
 // bounds, substituting the default when the caller passes a non-positive
 // value. This keeps clients from accidentally requesting a 0x0 terminal
-// (which the vt emulator rejects) or a multi-thousand-cell screen that
+// (which the cvt emulator rejects) or a multi-thousand-cell screen that
 // would balloon every screen render.
 func clampTermSize(w, h int) (int, int) {
 	if w <= 0 {
@@ -233,7 +233,7 @@ func (m *SSHManager) ConnectWithSize(alias string, width, height int) (string, e
 		return "", fmt.Errorf("failed to start shell: %w", err)
 	}
 
-	emulator := vt.NewSafeEmulator(width, height)
+	emulator := cvt.NewSafeEmulator(width, height)
 	sessionID := fmt.Sprintf("%s@%s:%s-%d", hc.User, hc.Hostname, hc.Port, time.Now().Unix())
 
 	ctx, cancel := context.WithCancel(context.Background())

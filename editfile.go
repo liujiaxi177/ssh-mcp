@@ -54,6 +54,8 @@ func toWindowsLineEndings(content string) (string, bool) {
 //   - newString == ""  -> delete oldString from the file
 //   - otherwise        -> replace oldString with newString
 //
+// A leading "~" or "~/" in remotePath is expanded first, so the read tracker
+// and the mod-time guard both key on the same absolute path ReadFile records.
 // For replace/delete the match must be unique unless replaceAll is set. The
 // file must have been read in this session (ReadFile) and must not have changed
 // on the remote since that read. CRLF line endings are preserved.
@@ -68,6 +70,11 @@ func (m *SSHManager) EditFile(sessionID, remotePath, oldString, newString string
 		return "", fmt.Errorf("failed to start sftp: %w", err)
 	}
 	defer client.Close()
+
+	remotePath, err = expandRemotePath(client, remotePath)
+	if err != nil {
+		return "", err
+	}
 
 	if oldString == "" {
 		return m.editCreate(session, client, remotePath, newString)
