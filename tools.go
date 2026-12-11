@@ -364,7 +364,8 @@ func registerTools(server *mcp.Server, mgr *SSHManager) {
 		Description: "Read a remote file over SFTP and return its exact bytes -- no prompt, ANSI, or wrapping noise, " +
 			"and the interactive session is untouched. " +
 			"Up to 256KiB per call; page larger files with offset/length (the reply says when it was truncated). " +
-			"Only a full read from offset 0 unlocks ssh_edit_file. A leading \"~\" or \"~/\" expands to the remote home.",
+			"A read from offset 0 unlocks ssh_edit_file even when the reply is truncated; a read starting at a later " +
+			"offset does not. A leading \"~\" or \"~/\" expands to the remote home.",
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    true,
 			DestructiveHint: ptr(false),
@@ -380,7 +381,7 @@ func registerTools(server *mcp.Server, mgr *SSHManager) {
 			return errorResult("Failed to read file: %v", err), nil, nil
 		}
 		if truncated {
-			return textResult(content + "\n\n[truncated: more data available; re-read with a larger offset]"), nil, nil
+			return textResult(content + "\n\n[truncated: more data available; continue with a larger offset to see the rest. ssh_edit_file is already unlocked.]"), nil, nil
 		}
 		return textResult(content), nil, nil
 	})
@@ -411,8 +412,8 @@ func registerTools(server *mcp.Server, mgr *SSHManager) {
 			"An empty old_string creates the file (it must not exist); an empty new_string deletes old_string. " +
 			"The match must be exact -- whitespace, indentation, line breaks -- and unique unless replace_all is true, " +
 			"otherwise the edit is rejected so you can add more context. " +
-			"You must read the file with ssh_read_file first (a full read from offset 0); the edit is also refused " +
-			"if the file changed on the remote since then, or if it would leave the content unchanged. " +
+			"You must read the file with ssh_read_file first (a read from offset 0); the reply warns if the file " +
+			"changed on the remote since then, and the edit is refused if it would leave the content unchanged. " +
 			"Line endings are preserved. For whole-file rewrites use ssh_write_file; for renames/moves use ssh_exec with mv.",
 		Annotations: &mcp.ToolAnnotations{
 			DestructiveHint: ptr(true),

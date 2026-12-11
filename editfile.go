@@ -57,8 +57,9 @@ func toWindowsLineEndings(content string) (string, bool) {
 // A leading "~" or "~/" in remotePath is expanded first, so the read tracker
 // and the mod-time guard both key on the same absolute path ReadFile records.
 // For replace/delete the match must be unique unless replaceAll is set. The
-// file must have been read in this session (ReadFile) and must not have changed
-// on the remote since that read. CRLF line endings are preserved.
+// file must have been read in this session (ReadFile); a change on the remote
+// since that read is reported as a warning in the result rather than refusing
+// the edit. CRLF line endings are preserved.
 func (m *SSHManager) EditFile(sessionID, remotePath, oldString, newString string, replaceAll bool) (string, error) {
 	session, err := m.requireActive(sessionID)
 	if err != nil {
@@ -128,10 +129,15 @@ func (m *SSHManager) editExisting(session *SSHSession, client *sftp.Client, remo
 		return "", ErrEditMustReadFirst
 	}
 
-	modTime := info.ModTime().Truncate(time.Second)
-	if modTime.After(lastRead) {
-		return "", fmt.Errorf(
-			"file %s has been modified since it was last read (mod time: %s, last read: %s)",
+	// A remote mtime newer than the last read is reported but not enforced.
+	// The two timestamps come from different clocks (remote vs. local), so a
+	// skew in either direction can hide a real change or invent a fake one;
+	// the edit itself re-reads the file and matches exactly, so a stale read
+	// cannot corrupt anything the unique-match check would not catch.
+	var warning string
+	if modTime := info.ModTime().Truncate(time.Second); modTime.After(lastRead) {
+		warning = fmt.Sprintf(
+			"\n\nWarning: %s was modified on the remote after it was last read (mod time: %s, last read: %s). The edit was applied to the current content; re-read the file if that change matters.",
 			remotePath, modTime.Format(time.RFC3339), lastRead.Format(time.RFC3339),
 		)
 	}
@@ -164,9 +170,9 @@ func (m *SSHManager) editExisting(session *SSHSession, client *sftp.Client, remo
 	session.recordRead(remotePath)
 
 	if isDelete {
-		return "Content deleted from file: " + remotePath, nil
+		return "Content deleted from file: " + remotePath + warning, nil
 	}
-	return "Content replaced in file: " + remotePath, nil
+	return "Content replaced in file: " + remotePath + warning, nil
 }
 
 // applyEdit computes the new file content using Crush's exact match semantics:

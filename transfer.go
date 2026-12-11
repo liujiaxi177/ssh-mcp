@@ -476,13 +476,19 @@ func (m *SSHManager) ReadFile(sessionID, remotePath string, offset, length int64
 		return "", false, fmt.Errorf("failed to read remote file: %w", err)
 	}
 
-	if int64(n) > limit {
-		return string(buf[:limit]), true, nil
-	}
-	// Only a complete read (from the start, not truncated) satisfies the
-	// read-before-edit guard, so a partial slice can't unlock a blind edit.
+	// A read that starts at the beginning satisfies the read-before-edit
+	// guard even when the reply is truncated. The per-call cap means a file
+	// larger than maxRemoteReadBytes can never be read in one piece, so
+	// requiring an untruncated read would lock ssh_edit_file out of every
+	// large file and push the model toward a blind ssh_write_file. The
+	// guard only exists to stop blind edits, and EditFile re-reads the whole
+	// file itself before matching.
 	if offset == 0 {
 		session.recordRead(remotePath)
+	}
+
+	if int64(n) > limit {
+		return string(buf[:limit]), true, nil
 	}
 	return string(buf[:n]), false, nil
 }
