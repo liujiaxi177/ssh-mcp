@@ -6,6 +6,7 @@ require (
 	charm.land/cvt v1.0.0
 	charm.land/fang/v2 v2.1.0
 	github.com/charmbracelet/ultraviolet v0.0.0-20261204153200-39a299002c94
+	github.com/charmbracelet/x/ansi v0.12.0
 	github.com/google/jsonschema-go v0.4.4
 	github.com/kevinburke/ssh_config v1.6.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
@@ -20,7 +21,6 @@ require (
 	charm.land/tone v0.2.0 // indirect
 	github.com/BurntSushi/toml v1.6.0 // indirect
 	github.com/charmbracelet/colorprofile v0.4.3 // indirect
-	github.com/charmbracelet/x/ansi v0.12.0 // indirect
 	github.com/charmbracelet/x/exp/ordered v0.1.0 // indirect
 	github.com/charmbracelet/x/term v0.2.2 // indirect
 	github.com/charmbracelet/x/termios v0.1.1 // indirect

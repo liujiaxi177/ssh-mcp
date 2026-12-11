@@ -391,8 +391,9 @@ func (m *SSHManager) Resize(sessionID string, width, height int) (int, int, erro
 }
 
 // SendCommand writes a command to the session's stdin and returns the
-// rendered screen content after a short delay to let the host respond.
-func (m *SSHManager) SendCommand(sessionID, command string) (string, error) {
+// rendered screen content after a short delay to let the host respond. The
+// screen is plain text unless styled is true.
+func (m *SSHManager) SendCommand(sessionID, command string, styled bool) (string, error) {
 	session, err := m.requireActive(sessionID)
 	if err != nil {
 		return "", err
@@ -408,7 +409,7 @@ func (m *SSHManager) SendCommand(sessionID, command string) (string, error) {
 
 	time.Sleep(commandDelay)
 
-	screen := renderScreen(session.emulator)
+	screen := renderScreen(session.emulator, styled)
 
 	return screen, nil
 }
@@ -422,8 +423,8 @@ type ExecResult struct {
 	// Output is the command's plain-text (ANSI-stripped) stdout+stderr,
 	// valid only when Completed.
 	Output string
-	// Screen is the rendered terminal, populated only on timeout so the
-	// caller can see what the command is stuck on.
+	// Screen is the rendered terminal as plain text, populated only on
+	// timeout so the caller can see what the command is stuck on.
 	Screen string
 	// Duration is how long the call waited.
 	Duration time.Duration
@@ -499,7 +500,7 @@ func (m *SSHManager) Exec(sessionID, command string, timeout time.Duration) (Exe
 	case <-time.After(timeout):
 		return ExecResult{
 			Completed: false,
-			Screen:    renderScreen(session.emulator),
+			Screen:    renderScreen(session.emulator, false),
 			Duration:  time.Since(start),
 		}, nil
 	}
@@ -534,8 +535,8 @@ func (m *SSHManager) ClearScreen(sessionID string) error {
 }
 
 // GetScreen returns the current rendered screen for the session after a
-// short settle delay.
-func (m *SSHManager) GetScreen(sessionID string) (string, error) {
+// short settle delay. The screen is plain text unless styled is true.
+func (m *SSHManager) GetScreen(sessionID string, styled bool) (string, error) {
 	session, err := m.requireActive(sessionID)
 	if err != nil {
 		return "", err
@@ -543,7 +544,7 @@ func (m *SSHManager) GetScreen(sessionID string) (string, error) {
 
 	time.Sleep(screenDelay)
 
-	screen := renderScreen(session.emulator)
+	screen := renderScreen(session.emulator, styled)
 
 	return screen, nil
 }

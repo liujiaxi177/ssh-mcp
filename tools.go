@@ -39,9 +39,15 @@ type sessionArgs struct {
 	SessionID string `json:"session_id" jsonschema:"Session ID returned by ssh_connect. The session must still be active."`
 }
 
+type screenArgs struct {
+	SessionID    string `json:"session_id" jsonschema:"Session ID returned by ssh_connect. The session must still be active."`
+	IncludeStyle bool   `json:"include_style,omitempty" jsonschema:"Return the screen with ANSI colors and inverse video instead of plain text. Omit for false; set true only when styling carries meaning, e.g. a TUI's selected row, htop's highlight, or a colored diff."`
+}
+
 type commandArgs struct {
-	SessionID string `json:"session_id" jsonschema:"Session ID returned by ssh_connect. The session must still be active."`
-	Command   string `json:"command" jsonschema:"Command to send; a newline is appended so the shell runs it. Non-blocking: the screen is returned after ~3.5s whether or not the command finished."`
+	SessionID    string `json:"session_id" jsonschema:"Session ID returned by ssh_connect. The session must still be active."`
+	Command      string `json:"command" jsonschema:"Command to send; a newline is appended so the shell runs it. Non-blocking: the screen is returned after ~3.5s whether or not the command finished."`
+	IncludeStyle bool   `json:"include_style,omitempty" jsonschema:"Return the screen with ANSI colors and inverse video instead of plain text. Omit for false; set true only when styling carries meaning, e.g. a TUI's selected row, htop's highlight, or a colored diff."`
 }
 
 type execArgs struct {
@@ -169,8 +175,9 @@ func registerTools(server *mcp.Server, mgr *SSHManager) {
 		Title: "Run command (blocking)",
 		Description: "Run one shell command in the session's persistent shell (cwd and environment carry over) " +
 			"and BLOCK until it finishes or timeout_ms elapses. " +
-			"Returns clean output (ANSI stripped, prompt and echo removed) plus its exit code. " +
-			"On timeout the command is NOT killed: you get a notice and a screen snapshot -- poll with " +
+			"Returns clean output (ANSI stripped, prompt and echo removed) plus its exit code; " +
+			"in-place line redraws such as progress bars are collapsed to the line a terminal would have shown. " +
+			"On timeout the command is NOT killed: you get a notice and a plain-text screen snapshot -- poll with " +
 			"ssh_get_screen, call ssh_exec again, or interrupt with ssh_send_keys (Ctrl-C = \"\\u0003\"). " +
 			"Do not use it for interactive full-screen programs (vim, less, htop, mysql REPL) -- they never " +
 			"finish; use ssh_send_command + ssh_send_keys. " +
@@ -210,13 +217,15 @@ func registerTools(server *mcp.Server, mgr *SSHManager) {
 			"To wait, sleep on your own side and poll ssh_get_screen -- do not prefix \"sleep N;\" to the command. " +
 			"Sending another command before the previous one finishes queues it in the shell's stdin and garbles output. " +
 			"To keep output off the screen, redirect to a file and read it back with ssh_read_file. " +
+			"The screen comes back as plain text; pass include_style=true when colors or inverse video carry meaning " +
+			"(a TUI's selected row, htop's highlight, a colored diff). " +
 			"Fails while an ssh_exec is in flight.",
 		Annotations: &mcp.ToolAnnotations{
 			DestructiveHint: ptr(true),
 			OpenWorldHint:   ptr(true),
 		},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args commandArgs) (*mcp.CallToolResult, any, error) {
-		screen, err := mgr.SendCommand(args.SessionID, args.Command)
+		screen, err := mgr.SendCommand(args.SessionID, args.Command, args.IncludeStyle)
 		if err != nil {
 			return errorResult("Failed to send command: %v", err), nil, nil
 		}
@@ -245,6 +254,8 @@ func registerTools(server *mcp.Server, mgr *SSHManager) {
 		Name:  toolGetScreen,
 		Title: "Get terminal screen",
 		Description: "Return the session's rendered screen after a ~2.5s settle delay. " +
+			"The screen is plain text (ANSI styling removed); pass include_style=true to get colors and inverse video " +
+			"back when styling carries meaning (a TUI's selected row, htop's highlight, a colored diff). " +
 			"Use it to poll output from ssh_send_command or from an ssh_exec that timed out; " +
 			"repeat until you see the shell prompt or the expected output.",
 		Annotations: &mcp.ToolAnnotations{
@@ -252,8 +263,8 @@ func registerTools(server *mcp.Server, mgr *SSHManager) {
 			DestructiveHint: ptr(false),
 			OpenWorldHint:   ptr(false),
 		},
-	}, func(ctx context.Context, req *mcp.CallToolRequest, args sessionArgs) (*mcp.CallToolResult, any, error) {
-		screen, err := mgr.GetScreen(args.SessionID)
+	}, func(ctx context.Context, req *mcp.CallToolRequest, args screenArgs) (*mcp.CallToolResult, any, error) {
+		screen, err := mgr.GetScreen(args.SessionID, args.IncludeStyle)
 		if err != nil {
 			return errorResult("Failed to get screen: %v", err), nil, nil
 		}

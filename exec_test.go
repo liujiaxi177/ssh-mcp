@@ -25,10 +25,21 @@ func TestStripANSI(t *testing.T) {
 		{"color", "\x1b[31mred\x1b[0m", "red"},
 		{"cursor moves", "a\x1b[2Jb\x1b[Hc", "abc"},
 		{"crlf normalized", "line1\r\nline2", "line1\nline2"},
-		{"bare cr normalized", "line1\rline2", "line1\nline2"},
-		{"keeps tabs", "a\tb", "a\tb"},
+		{"bare cr overwrites", "line1\rline2", "line2"},
+		{"short frame keeps tail", "Downloading 100%\rDone", "Doneloading 100%"},
+		{"progress bar collapses", "10%\r20%\r30%\r\ndone", "30%\ndone"},
+		{"backspace", "abc\b\bX", "aXc"},
+		{"erase to end of line", "progress 100%\r\x1b[KDone", "Done"},
+		{"erase whole line", "progress 100%\r\x1b[2KDone", "Done"},
+		{"tab expands to spaces", "a\tb", "a       b"},
 		{"osc title stripped", "\x1b]0;my title\x07text", "text"},
+		{"charset designation", "\x1b(Bhello\x1b[m", "hello"},
+		{"colon form sgr", "\x1b[38:2::255:0:0mred\x1b[0m", "red"},
+		{"dcs payload dropped", "\x1bPq#0;2;0;0;0\x1b\\", ""},
+		{"apc payload dropped", "\x1b_Gf=100;payload\x1b\\", ""},
+		{"c1 csi", "\x9b31mred", "red"},
 		{"control bytes dropped", "a\x00\x07b", "ab"},
+		{"utf8 preserved", "\x1b[32m中文→✓\x1b[0m", "中文→✓"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := stripANSI(tc.in); got != tc.want {
@@ -215,7 +226,7 @@ func TestSendCommandBlockedWhileExecInFlight(t *testing.T) {
 	mgr.sessions["s"] = s
 	mgr.mu.Unlock()
 
-	_, err := mgr.SendCommand("s", "ls")
+	_, err := mgr.SendCommand("s", "ls", false)
 	if !errors.Is(err, ErrExecInFlight) {
 		t.Fatalf("expected ErrExecInFlight while exec in flight, got %v", err)
 	}

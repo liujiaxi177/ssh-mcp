@@ -42,7 +42,7 @@ func TestCloseSessionNotFound(t *testing.T) {
 
 func TestSendCommandSessionNotFound(t *testing.T) {
 	mgr := NewSSHManager(nil)
-	_, err := mgr.SendCommand("nonexistent", "ls")
+	_, err := mgr.SendCommand("nonexistent", "ls", false)
 	if !errors.Is(err, ErrSessionNotFound) {
 		t.Fatalf("expected ErrSessionNotFound, got: %v", err)
 	}
@@ -50,7 +50,7 @@ func TestSendCommandSessionNotFound(t *testing.T) {
 
 func TestGetScreenSessionNotFound(t *testing.T) {
 	mgr := NewSSHManager(nil)
-	_, err := mgr.GetScreen("nonexistent")
+	_, err := mgr.GetScreen("nonexistent", false)
 	if !errors.Is(err, ErrSessionNotFound) {
 		t.Fatalf("expected ErrSessionNotFound, got: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestGetScreenInactiveSession(t *testing.T) {
 	mgr.sessions["test-session"] = &SSHSession{active: false}
 	mgr.mu.Unlock()
 
-	_, err := mgr.GetScreen("test-session")
+	_, err := mgr.GetScreen("test-session", false)
 	if !errors.Is(err, ErrSessionInactive) {
 		t.Fatalf("expected ErrSessionInactive, got: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestIsAllowed(t *testing.T) {
 
 func TestRenderScreenEmpty(t *testing.T) {
 	emulator := cvt.NewSafeEmulator(defaultTermWidth, defaultTermHeight)
-	screen := renderScreen(emulator)
+	screen := renderScreen(emulator, false)
 
 	lines := strings.Split(screen, "\n")
 	if len(lines) != defaultTermHeight {
@@ -116,7 +116,7 @@ func TestRenderScreenWithContent(t *testing.T) {
 		t.Fatalf("failed to write to emulator: %v", err)
 	}
 
-	screen := renderScreen(emulator)
+	screen := renderScreen(emulator, false)
 	if !strings.Contains(screen, "Hello, World!") {
 		t.Fatalf("screen should contain 'Hello, World!', got:\n%s", screen)
 	}
@@ -129,7 +129,7 @@ func TestRenderScreenMultipleLines(t *testing.T) {
 		t.Fatalf("failed to write to emulator: %v", err)
 	}
 
-	screen := renderScreen(emulator)
+	screen := renderScreen(emulator, false)
 	lines := strings.Split(screen, "\n")
 
 	if len(lines) != defaultTermHeight {
@@ -146,7 +146,7 @@ func TestRenderScreenMultipleLines(t *testing.T) {
 
 func TestRenderLineEmpty(t *testing.T) {
 	emulator := cvt.NewSafeEmulator(defaultTermWidth, defaultTermHeight)
-	line := renderLine(emulator, 0)
+	line := renderLine(emulator, 0, false)
 	_ = line
 }
 
@@ -157,7 +157,7 @@ func TestRenderLineWithContent(t *testing.T) {
 		t.Fatalf("failed to write to emulator: %v", err)
 	}
 
-	line := renderLine(emulator, 0)
+	line := renderLine(emulator, 0, false)
 	if !strings.Contains(line, "test content") {
 		t.Fatalf("expected line to contain 'test content', got: %s", line)
 	}
@@ -170,7 +170,7 @@ func TestSendCommandInactiveSession(t *testing.T) {
 	mgr.sessions["test-session"] = &SSHSession{active: false}
 	mgr.mu.Unlock()
 
-	_, err := mgr.SendCommand("test-session", "ls")
+	_, err := mgr.SendCommand("test-session", "ls", false)
 	if !errors.Is(err, ErrSessionInactive) {
 		t.Fatalf("expected ErrSessionInactive, got: %v", err)
 	}
@@ -227,7 +227,7 @@ func TestRenderScreenDimensions(t *testing.T) {
 		{1, 1},
 	} {
 		emulator := cvt.NewSafeEmulator(tc.width, tc.height)
-		screen := renderScreen(emulator)
+		screen := renderScreen(emulator, false)
 		lines := strings.Split(screen, "\n")
 		if len(lines) != tc.height {
 			t.Errorf("dimensions %dx%d: expected %d lines, got %d",
@@ -243,9 +243,30 @@ func TestRenderScreenANSIContent(t *testing.T) {
 		t.Fatalf("failed to write ANSI content: %v", err)
 	}
 
-	screen := renderScreen(emulator)
+	screen := renderScreen(emulator, false)
 	if !strings.Contains(screen, "red text") {
 		t.Fatalf("screen should contain 'red text', got:\n%s", screen)
+	}
+	if strings.Contains(screen, "\x1b") {
+		t.Fatalf("plain screen should carry no ANSI escapes, got:\n%q", screen)
+	}
+}
+
+// TestRenderScreenStyledKeepsANSI verifies the opt-in path still re-emits the
+// cell styling, so a TUI's highlight can be read when include_style is set.
+func TestRenderScreenStyledKeepsANSI(t *testing.T) {
+	emulator := cvt.NewSafeEmulator(defaultTermWidth, defaultTermHeight)
+
+	if _, err := emulator.Write([]byte("\x1b[31mred text\x1b[0m")); err != nil {
+		t.Fatalf("failed to write ANSI content: %v", err)
+	}
+
+	screen := renderScreen(emulator, true)
+	if !strings.Contains(screen, "red text") {
+		t.Fatalf("styled screen should contain 'red text', got:\n%s", screen)
+	}
+	if !strings.Contains(screen, "\x1b") {
+		t.Fatalf("styled screen should carry ANSI escapes, got:\n%q", screen)
 	}
 }
 
@@ -256,7 +277,7 @@ func TestRenderScreenSpecialCharacters(t *testing.T) {
 		t.Fatalf("failed to write special chars: %v", err)
 	}
 
-	screen := renderScreen(emulator)
+	screen := renderScreen(emulator, false)
 	if !strings.Contains(screen, "$PATH=/usr/bin:/usr/local/bin") {
 		t.Fatalf("screen should contain path string, got:\n%s", screen)
 	}

@@ -24,7 +24,7 @@ ssh-mcp --allowed-hosts="web1,db1,staging"
 
 - **SSH config integration** — Resolves hosts from `~/.ssh/config` (HostName, Port, User, IdentityFile)
 - **Agent forwarding** — Authenticates via `ssh-agent` or `gpg-agent` (SSH_AUTH_SOCK)
-- **Virtual terminal** — Full PTY emulation with ANSI rendering via [charmbracelet/x/vt](https://github.com/charmbracelet/x)
+- **Virtual terminal** — Full PTY emulation via [charm.land/cvt](https://github.com/charmbracelet/cvt); screens come back as plain text, with `include_style` for ANSI
 - **File transfer** — Bidirectional file and directory transfers via SFTP (recursive, scp/cp-style destinations, `~/` expansion)
 - **Allowlist-only access** — Only explicitly permitted hosts can be connected to
 - **Session management** — Multiple concurrent sessions with independent state
@@ -38,7 +38,7 @@ go install github.com/taigrr/ssh-mcp@latest
 
 ## Requirements
 
-- Go >= **1.26.5** (for installation)
+- Go >= **1.27** (for installation)
 - `~/.ssh/config` entries for your hosts
 - One of:
   - `ssh-agent` or `gpg-agent` running (recommended)
@@ -74,9 +74,9 @@ ssh-mcp --allowed-hosts="my-desktop"
 | ------------------- | ----------------------------------------------------------------- |
 | `ssh_connect`       | Connect to an allowed host by alias (optional `width`, `height`)  |
 | `ssh_exec`          | Run a command and **block** until it finishes or times out        |
-| `ssh_send_command`  | Send a command (non-blocking); for TUIs / fire-and-forget         |
+| `ssh_send_command`  | Send a command (non-blocking); for TUIs / fire-and-forget (plain text; `include_style` for ANSI) |
 | `ssh_send_keys`     | Send raw bytes with no newline (Ctrl-C, Esc, arrows, TUI keys)    |
-| `ssh_get_screen`    | Get the current terminal screen content                           |
+| `ssh_get_screen`    | Get the current terminal screen content (plain text; `include_style` for ANSI) |
 | `ssh_clear_screen`  | Reset the local emulator screen + scrollback                      |
 | `ssh_resize`        | Resize a session's terminal (sends SIGWINCH to the remote shell)  |
 | `ssh_read_file`     | Read a remote file over SFTP (clean bytes, no shell; `~/` aware) |
@@ -96,7 +96,10 @@ they have opposite blocking semantics:
 - **`ssh_exec`** is what you want for almost everything that should *finish*:
   builds, `git`, installs, queries, scripts. It wraps the command with internal
   sentinels, **blocks until it completes or `timeout_ms` elapses**, and returns
-  clean output (ANSI/prompt stripped) plus the exit code. On timeout the command
+  clean output (ANSI/prompt stripped) plus the exit code. In-place line redraws
+  are resolved the way a terminal resolves them, so a progress bar that
+  repaints the same line 100 times comes back as the single line you would
+  have seen. On timeout the command
   is **not killed** — it keeps running, and you get a screen snapshot so you can
   see what it is stuck on, then poll (`ssh_get_screen`), interrupt
   (`ssh_send_keys` Ctrl-C), or wait longer.
@@ -195,6 +198,12 @@ Practical consequences for clients (especially LLM agents):
   `ssh_get_screen` until you see the prompt first.
 - For output you'd rather not stream through the screen, redirect to a file
   (`cmd > /tmp/out 2>&1 &`) and read it back with `cat`.
+- Screen reads (`ssh_send_command`, `ssh_get_screen`, and an `ssh_exec` timeout
+  snapshot) are returned as **plain text**: the emulator has already resolved
+  cursor moves and scrolling into a cell grid, so dropping the styling loses no
+  layout while saving a lot of escape noise. Pass `include_style: true` when
+  styling carries meaning — a TUI's selected row, htop's highlight, a colored
+  diff. `ssh_read_file` is unaffected: it always returns the file's exact bytes.
 
 ## ⚙️ Crush Configuration
 
@@ -286,7 +295,7 @@ If `--allowed-hosts` is not provided, falls back to `config.json` in the working
 2. **Authenticate** — Tries ssh-agent → key file → password (in order)
 3. **Connect** — Opens a PTY session with `xterm-256color` terminal
 4. **Emulate** — Captures output in a virtual terminal emulator
-5. **Expose** — Returns rendered screen content (with ANSI) to the MCP client
+5. **Expose** — Returns the rendered screen as plain text (ANSI styling stripped; `include_style` opts back in) to the MCP client
 
 ## Architecture
 
@@ -323,7 +332,7 @@ staticcheck ./...
 ## Related Projects
 
 - [Crush](https://github.com/charmbracelet/crush) — Charm's AI coding agent
-- [charmbracelet/x/vt](https://github.com/charmbracelet/x) — Virtual terminal emulator
+- [charm.land/cvt](https://github.com/charmbracelet/cvt) — Virtual terminal emulator
 - [neocrush](https://github.com/taigrr/neocrush) — LSP/MCP bridge for Crush + Neovim
 
 ## License
